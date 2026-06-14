@@ -1,0 +1,20 @@
+{
+  "name": "connect-starter-kit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Unbound Connect starter kit — a minimal Express BFF that implements the Connect handshake with secrets held server-side.",
+  "main": "index.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "dev": "node --watch index.js",
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}

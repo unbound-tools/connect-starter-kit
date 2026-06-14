@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Unbound Connect — starter kit</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 36rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
+      h1 { font-size: 1.5rem; }
+      button {
+        font: inherit; padding: 0.6rem 1.1rem; border-radius: 0.5rem;
+        border: 1px solid currentColor; background: transparent; cursor: pointer;
+      }
+      button:disabled { opacity: 0.5; cursor: default; }
+      #status { margin-top: 1.5rem; padding: 1rem; border: 1px solid #8884; border-radius: 0.5rem; }
+      .grants { list-style: none; padding: 0; margin: 0.5rem 0 0; }
+      .grants li { padding: 0.25rem 0; }
+      .error { color: #c0392b; }
+      code { background: #8882; padding: 0 0.25rem; border-radius: 0.25rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Unbound Connect</h1>
+    <p>
+      A minimal example front-end for the Connect starter kit. Click below to run
+      the hosted Connect flow against your LifeDB. The page is served by the BFF
+      same-origin as the registered <code>redirect_uri</code> — see the README for
+      why that is required.
+    </p>
+
+    <button id="connect">Connect your data</button>
+    <button id="disconnect" hidden>Disconnect</button>
+
+    <div id="status">Loading…</div>
+
+    <script type="module">
+      const statusEl = document.getElementById('status')
+      const connectBtn = document.getElementById('connect')
+      const disconnectBtn = document.getElementById('disconnect')
+
+      // Cache the loader promise so repeat clicks share one script load.
+      let loaderPromise = null
+
+      // Load the Unbound Connect JS loader at runtime. It must be served from the
+      // LifeDB host (the loader and flow are origin-coupled there). We read that
+      // host from the BFF's /api/config echo (it is not a secret) and inject the
+      // script tag, pinned by major version. The flow posts its completion only to
+      // the origin of the registered redirect_uri (pinned server-side), which is
+      // why this page must be same-origin with that redirect_uri.
+      function loadUnbound() {
+        if (loaderPromise) return loaderPromise
+        loaderPromise = (async () => {
+          if (window.Unbound) return window.Unbound
+          const res = await fetch('/api/config')
+          if (!res.ok) throw new Error(`config fetch failed: ${res.status}`)
+          const { lifedbUrl } = await res.json()
+          if (!lifedbUrl) throw new Error('LIFEDB_URL is not configured')
+          const base = String(lifedbUrl).replace(/\/+$/, '')
+          const src = `${base}/connect/v1/connect.js?v=1`
+          await new Promise((resolve, reject) => {
+            const script = document.createElement('script')
+            script.src = src
+            script.async = true
+            script.addEventListener('load', resolve, { once: true })
+            script.addEventListener('error', () => reject(new Error('loader script failed to load')), { once: true })
+            document.head.appendChild(script)
+          })
+          if (!window.Unbound || typeof window.Unbound.connect !== 'function') {
+            throw new Error('Unbound.connect did not initialize')
+          }
+          return window.Unbound
+        })().catch((err) => {
+          loaderPromise = null // allow a retry rather than caching the rejection
+          throw err
+        })
+        return loaderPromise
+      }
+
+      // Build all status DOM via textContent / createElement — never innerHTML.
+      // Both reflected query params (?error=) and API-supplied fields
+      // (customer.displayName, grants[].source/state) are untrusted strings; the
+      // browser must treat them as text, not markup. This is the safe pattern to
+      // copy: LifeDB API data is NOT innerHTML-safe.
+      function render(state) {
+        statusEl.replaceChildren()
+        if (state.error) {
+          const span = document.createElement('span')
+          span.className = 'error'
+          span.textContent = state.error
+          statusEl.append(span)
+          return
+        }
+        if (!state.connected) {
+          statusEl.textContent = 'Not connected.'
+          connectBtn.hidden = false
+          disconnectBtn.hidden = true
+          return
+        }
+        connectBtn.hidden = true
+        disconnectBtn.hidden = false
+
+        const heading = document.createElement('strong')
+        heading.textContent = state.customer?.displayName
+          ? `Connected to ${state.customer.displayName}.`
+          : 'Connected.'
+        statusEl.append(heading)
+
+        const grants = state.grants || []
+        if (grants.length) {
+          const ul = document.createElement('ul')
+          ul.className = 'grants'
+          for (const g of grants) {
+            const li = document.createElement('li')
+            li.textContent = `${g.source} — ${g.state}`
+            ul.append(li)
+          }
+          statusEl.append(ul)
+        } else {
+          const p = document.createElement('p')
+          p.textContent = 'No sources connected yet.'
+          statusEl.append(p)
+        }
+      }
+
+      // Read current connection state from the BFF (it holds the token; the
+      // browser never sees it).
+      async function refresh() {
+        try {
+          const res = await fetch('/api/connection')
+          render(await res.json())
+        } catch {
+          render({ error: 'Could not reach the BFF.' })
+        }
+      }
+
+      async function startConnect() {
+        connectBtn.disabled = true
+        statusEl.textContent = 'Opening the Connect flow…'
+        try {
+          // 1. Mint a Connect session server-side (client credentials never leave
+          //    the BFF). The browser receives only the short-lived connect_token.
+          const sessionRes = await fetch('/api/connect/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'connect' }),
+          })
+          if (!sessionRes.ok) throw new Error('Could not mint a Connect session.')
+          const { connect_token: token } = await sessionRes.json()
+
+          const Unbound = await loadUnbound()
+          // 2. Open the hosted flow. On completion the loader hands us {code,state};
+          //    we post it to the BFF, which verifies state and exchanges the code.
+          //    Popup-blocked deliveries fall back to a full-page redirect to the
+          //    registered redirect_uri (GET /api/oauth/exchange), handled by the BFF.
+          Unbound.connect({
+            token,
+            onSuccess: async ({ code, state }) => {
+              const res = await fetch('/api/oauth/exchange', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code, state }),
+              })
+              if (!res.ok) {
+                render({ error: 'Code exchange failed.' })
+              }
+              await refresh()
+            },
+            onExit: () => {
+              connectBtn.disabled = false
+              refresh()
+            },
+          })
+        } catch (err) {
+          // Synchronous setup failure (session mint, loader load): re-enable so
+          // the user can retry. On the success path the button stays disabled
+          // until onSuccess/onExit fires — Unbound.connect() returns immediately
+          // while the popup is still open, so a finally{} here would wrongly
+          // re-enable it mid-flow.
+          render({ error: err.message })
+          connectBtn.disabled = false
+        }
+      }
+
+      async function disconnect() {
+        disconnectBtn.disabled = true
+        try {
+          await fetch('/api/oauth/disconnect', { method: 'POST' })
+        } finally {
+          disconnectBtn.disabled = false
+          refresh()
+        }
+      }
+
+      connectBtn.addEventListener('click', startConnect)
+      disconnectBtn.addEventListener('click', disconnect)
+
+      // The redirect-mode fallback returns to this same-origin redirect_uri with
+      // ?error=... (and the round-tripped ?state=) on failure. Only honour the
+      // banner in that redirect context — gating on the presence of ?state=
+      // removes the reflected-input surface for arbitrary /?error=... links.
+      const params = new URLSearchParams(location.search)
+      if (params.get('error') && params.get('state')) {
+        render({ error: `Connect failed: ${params.get('error')}` })
+      } else {
+        refresh()
+      }
+    </script>
+  </body>
+</html>
