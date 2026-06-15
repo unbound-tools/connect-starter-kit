@@ -8,7 +8,7 @@
 // types are accepted and ignored (forward-compatible).
 //
 // The signing recipe matches the contract in
-// https://docs.unbound.tools/guides/connect-webhooks/:
+// https://docs.unbound.tools/webhooks/:
 //   X-Signature: sha256=hex(HMAC-SHA256(secret, rawBody || X-Timestamp))
 //   X-Timestamp: <unix-seconds>
 //   X-Unbound-Event-Id: <uuid>   (dedup key)

@@ -127,7 +127,7 @@ The receiver (`webhooks.js`):
 - **Tolerates unknown event types** — the vocabulary only grows within a major
   version, so unrecognized types are accepted (`2xx`) and ignored.
 
-See the [Connect webhooks guide](https://docs.unbound.tools/guides/connect-webhooks/)
+See the [Connect webhooks guide](https://docs.unbound.tools/webhooks/)
 for the full contract, rotation, and retry/backoff semantics.
 
 ## Production: swap the datastore
@@ -149,5 +149,5 @@ persist processed event ids so dedup survives restarts and spans instances.
 
 ## Related Documents
 
-- [Connect loader guide](https://docs.unbound.tools/guides/connect-loader/) — the JS loader, the `Unbound.connect` API, the event vocabulary, and the origin-pinning model.
-- [Connect webhooks guide](https://docs.unbound.tools/guides/connect-webhooks/) — the webhook event vocabulary, signature recipe, rotation, and dedup contract.
+- [Connect loader guide](https://docs.unbound.tools/connect-loader/) — the JS loader, the `Unbound.connect` API, the event vocabulary, and the origin-pinning model.
+- [Connect webhooks guide](https://docs.unbound.tools/webhooks/) — the webhook event vocabulary, signature recipe, rotation, and dedup contract.
